@@ -121,10 +121,51 @@ public class WwiseCliService
             workingDir = Path.GetDirectoryName(exePath);
         }
 
+        // Resolve starter project path
+        var projectDir = ProjectPathHelper.ResolveStarterProjectPath(_options);
+        if (string.IsNullOrEmpty(projectDir))
+        {
+            return false;
+        }
+
+        var cssPath = _cssUnrealEngineOptions.InstallPath?.Trim();
+        if (!SmehState.EnsureStepsCompleted(new[] { SmehState.StepVisualStudio, SmehState.StepClang, SmehState.StepCssUnrealEngine, SmehState.StepStarterProject }, projectDir, string.IsNullOrEmpty(cssPath) ? null : cssPath))
+        {
+            return false;
+        }
+
+        var uprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
+        if (!File.Exists(uprojectPath))
+        {
+            AnsiConsole.MarkupLineInterpolated($"[red]FactoryGame.uproject not found at: {Markup.Escape(uprojectPath)}[/]");
+            if (!ProjectPathHelper.TryPromptProjectPath(out var promptedDir, out var promptedUproject))
+            {
+                return false;
+            }
+
+            projectDir = promptedDir!;
+            uprojectPath = promptedUproject!;
+            SmehState.SetLastClonePath(projectDir);
+        }
+
+        // SML pins the Wwise version per branch in its CI workflow; prefer that over the built-in defaults
+        var sdkVersion = _options.EffectiveSdkVersion;
+        var integrationVersion = _options.EffectiveIntegrationVersion;
+        if (WwiseVersionHelper.TryReadFromProject(projectDir, out var projectSdkVersion, out var projectIntegrationVersion))
+        {
+            sdkVersion = projectSdkVersion;
+            integrationVersion = projectIntegrationVersion;
+            AnsiConsole.MarkupLineInterpolated($"[dim]Using Wwise SDK {sdkVersion} / integration {integrationVersion} from the project's build workflow.[/]");
+        }
+        else
+        {
+            AnsiConsole.MarkupLineInterpolated($"[yellow]Could not detect the project's Wwise version; falling back to SDK {sdkVersion} / integration {integrationVersion}.[/]");
+        }
+
         // 1. Download SDK
         var emailArg = WwiseCredentialsHelper.QuoteForCli(_options.Email);
         var passwordArg = WwiseCredentialsHelper.QuoteForCli(_options.Password);
-        var downloadArgs = $"download --sdk-version \"{_options.EffectiveSdkVersion}\" --filter Packages=SDK --filter DeploymentPlatforms=Windows_vc160 --filter DeploymentPlatforms=Windows_vc170 --filter DeploymentPlatforms=Linux --filter DeploymentPlatforms= --email {emailArg} --password {passwordArg}";
+        var downloadArgs = $"download --sdk-version \"{sdkVersion}\" --filter Packages=SDK --filter DeploymentPlatforms=Windows_vc160 --filter DeploymentPlatforms=Windows_vc170 --filter DeploymentPlatforms=Linux --filter DeploymentPlatforms= --email {emailArg} --password {passwordArg}";
         AnsiConsole.MarkupLine($"[dim]Running: wwise-cli download ... (output below)[/]");
         var downloadResult = await _processRunner.RunWithConsoleOutputAsync(exePath, downloadArgs, workingDir, waitForExit: true, sendInputWhenLine: line =>
         {
@@ -163,7 +204,7 @@ public class WwiseCliService
         AnsiConsole.MarkupLine("[green]SDK download completed.[/]");
 
         // 2. Integrate with Unreal project
-        var integrateArgs = $"integrate-ue --email {emailArg} --password {passwordArg} --integration-version \"{_options.EffectiveIntegrationVersion}\" --project \"{uprojectPath}\"";
+        var integrateArgs = $"integrate-ue --email {emailArg} --password {passwordArg} --integration-version \"{integrationVersion}\" --project \"{uprojectPath}\"";
         AnsiConsole.MarkupLine($"[dim]Running: wwise-cli integrate-ue ... (output below)[/]");
         
         var integrateResult = await _processRunner.RunWithConsoleOutputAsync(exePath, integrateArgs, workingDir, waitForExit: true, attachStdinToConsole: true, heartbeatInterval: TimeSpan.FromSeconds(30), heartbeatMessage: "Integrate step still running...");
