@@ -69,7 +69,7 @@ while (true)
             "4" => await RunOptionAsync("Installing Clang...", () => clangService.RunAsync()),
             "5" => await RunOptionAsync("Cloning Starter Project", () => starterProjectService.RunAsync()),
             "6" => await RunOptionAsync("Setting up Wwise-CLI", () => wwiseCliService.RunAsync()),
-            "7" => await RunOptionAsync("Generating Visual Studio project files...", () => generateVsProjectService.RunAsync()),
+            "7" => await RunOptionAsync("Generating Visual Studio project files", () => generateVsProjectService.RunAsync()),
             "8" => await RunBuildEditorAsync(buildEditorService, openDocsService),
             "9" => await RunOptionAsync("Cleanup temp files", () => cleanupService.RunAsync()),
             "10" => await RunOptionAsync("Opening docs", () => openDocsService.RunAsync()),
@@ -186,7 +186,6 @@ static async Task<bool> RunAllAsync(SmehOptions options,
     }
     starterBase = starterBase!.Trim();
     options.StarterProject.DefaultClonePath = starterBase;
-    options.WwiseCli.StarterProjectPath = Path.Combine(starterBase, AppDefaults.StarterProjectDirectoryName);
 
     WwiseCredentialsHelper.Ensure(options.WwiseCli);
 

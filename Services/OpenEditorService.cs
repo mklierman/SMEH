@@ -23,20 +23,7 @@ public class OpenEditorService
             return Task.FromResult(false);
         }
 
-        var uprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
-        if (!File.Exists(uprojectPath))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]FactoryGame.uproject not found at: {Markup.Escape(uprojectPath)}[/]");
-            if (!ProjectPathHelper.TryPromptProjectPath(out var promptedDir, out var promptedUproject))
-            {
-                return Task.FromResult(false);
-            }
-            projectDir = promptedDir!;
-            uprojectPath = promptedUproject!;
-            SmehState.SetLastClonePath(projectDir);
-        }
-
-        var fullUprojectPath = Path.GetFullPath(uprojectPath);
+        var fullUprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
         AnsiConsole.MarkupLineInterpolated($"[dim]Opening project: {Markup.Escape(fullUprojectPath)}[/]");
         try
         {

@@ -29,6 +29,20 @@ public class WwiseCliService
 
     public async Task<bool> RunAsync()
     {
+        var projectDir = ProjectPathHelper.ResolveStarterProjectPath(_options);
+        if (projectDir == null)
+        {
+            return false;
+        }
+
+        if (!SmehState.EnsureStepsCompleted(
+                [SmehState.StepVisualStudio, SmehState.StepClang, SmehState.StepCssUnrealEngine, SmehState.StepStarterProject],
+                projectDir, _cssUnrealEngineOptions.EffectiveInstallPath))
+        {
+            return false;
+        }
+
+        var uprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
         if (!WwiseCredentialsHelper.Ensure(_options))
         {
             return false;
