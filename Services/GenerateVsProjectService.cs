@@ -4,7 +4,7 @@ using SMEH.Helpers;
 
 namespace SMEH.Services;
 
-/// <summary>Generates Visual Studio solution and project files for the starter project via UnrealBuildTool</summary>
+/// <summary>Generates Visual Studio project files for the starter project through the CSS engine build script.</summary>
 public class GenerateVsProjectService
 {
     private readonly CssUnrealEngineOptions _cssUnrealEngineOptions;
@@ -26,49 +26,23 @@ public class GenerateVsProjectService
             return false;
         }
 
-        var cssPath = _cssUnrealEngineOptions.EffectiveInstallPath;
-        if (!SmehState.EnsureStepsCompleted(
-                new[] { SmehState.StepVisualStudio, SmehState.StepClang, SmehState.StepCssUnrealEngine },
-                projectDir,
-                cssPath))
+        if (!SmehState.EnsureStepsCompleted([SmehState.StepVisualStudio, SmehState.StepClang]))
         {
             return false;
         }
 
-        var uprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
-        if (!File.Exists(uprojectPath))
+        var cssPath = ProjectPathHelper.ResolveCssUnrealEnginePath(_cssUnrealEngineOptions);
+        if (cssPath == null)
         {
-            AnsiConsole.MarkupLineInterpolated($"[red]FactoryGame.uproject not found at: {Markup.Escape(uprojectPath)}[/]");
-            if (!ProjectPathHelper.TryPromptProjectPath(out projectDir, out uprojectPath))
-            {
-                return false;
-            }
-
-            SmehState.SetLastClonePath(projectDir!);
+            return false;
         }
 
-        var unrealBuildToolPath = Path.Combine(cssPath, "Engine", "Binaries", "DotNET", "UnrealBuildTool", "UnrealBuildTool.exe");
-        if (!File.Exists(unrealBuildToolPath))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]UnrealBuildTool.exe not found at: {Markup.Escape(unrealBuildToolPath)}[/]");
-            if (!ProjectPathHelper.TryPromptEnginePath(ref cssPath))
-            {
-                return false;
-            }
-
-            unrealBuildToolPath = Path.Combine(cssPath, "Engine", "Binaries", "DotNET", "UnrealBuildTool", "UnrealBuildTool.exe");
-            if (!File.Exists(unrealBuildToolPath))
-            {
-                AnsiConsole.MarkupLine("[red]UnrealBuildTool.exe still not found at that path.[/]");
-                return false;
-            }
-        }
-
-        var fullUprojectPath = Path.GetFullPath(uprojectPath!);
+        var buildBat = SmehState.GetCssUnrealEngineBuildScriptPath(cssPath);
+        var fullUprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
         var args = $"-projectfiles -project=\"{fullUprojectPath}\" -game -rocket -progress";
         AnsiConsole.MarkupLine($"[{SmehTheme.FicsitOrange}]Generating Visual Studio project files...[/]");
         AnsiConsole.MarkupLineInterpolated($"[dim]{Markup.Escape(fullUprojectPath)}[/]");
-        var result = await _processRunner.RunWithConsoleOutputAsync(unrealBuildToolPath, args, cssPath, waitForExit: true);
+        var result = await _processRunner.RunWithConsoleOutputAsync(buildBat, args, Path.GetDirectoryName(buildBat), waitForExit: true);
         if (result.ExitCode != 0)
         {
             AnsiConsole.MarkupLineInterpolated($"[red]UnrealBuildTool failed (exit code {result.ExitCode}).[/]");
@@ -85,7 +59,7 @@ public class GenerateVsProjectService
             return false;
         }
         AnsiConsole.MarkupLine("[green]Visual Studio project files generated successfully.[/]");
-        AnsiConsole.MarkupLineInterpolated($"[dim]Solution and projects are in: {Markup.Escape(projectDir!)}[/]");
+        AnsiConsole.MarkupLineInterpolated($"[dim]Solution and projects are in: {Markup.Escape(projectDir)}[/]");
         return true;
     }
 }

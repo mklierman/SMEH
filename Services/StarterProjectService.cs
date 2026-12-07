@@ -7,7 +7,7 @@ using SMEH;
 
 namespace SMEH.Services;
 
-/// <summary>Clones the SatisfactoryModLoader (SML) repo and optionally runs Wwise integration</summary>
+/// <summary>Clones or reuses a SatisfactoryModLoader (SML) checkout.</summary>
 public class StarterProjectService
 {
     private readonly StarterProjectOptions _options;
@@ -68,17 +68,13 @@ public class StarterProjectService
                 return false;
             }
         }
-        var targetPath = Path.Combine(basePath, AppDefaults.StarterProjectDirectoryName);
+        var targetPath = Path.GetFullPath(Path.Combine(basePath, AppDefaults.StarterProjectDirectoryName));
 
-        if (Directory.Exists(targetPath))
+        var hasExistingFiles = Directory.Exists(targetPath) && Directory.EnumerateFileSystemEntries(targetPath).Any();
+        if (hasExistingFiles && !SmehState.HasStarterProject(targetPath))
         {
-            var hasGit = Directory.Exists(Path.Combine(targetPath, ".git"));
-            if (hasGit)
-            {
-                AnsiConsole.MarkupLineInterpolated($"[yellow]Directory already exists and appears to be a git clone: {Markup.Escape(targetPath)}[/]");
-                AnsiConsole.MarkupLine("[yellow]Choose a different path or remove the existing folder.[/]");
-                return false;
-            }
+            AnsiConsole.MarkupLineInterpolated($"[yellow]{Markup.Escape(targetPath)} already contains files but has no FactoryGame.uproject. Choose a different install location.[/]");
+            return false;
         }
 
         var gitPath = GetGitPath();
@@ -115,6 +111,11 @@ public class StarterProjectService
             }
         }
 
+        if (hasExistingFiles)
+        {
+            return await ReuseCheckoutAsync(gitPath, targetPath);
+        }
+
         AnsiConsole.MarkupLineInterpolated($"[{SmehTheme.FicsitOrange}]Cloning {Markup.Escape(_options.RepositoryUrl)} (branch: {Markup.Escape(_options.Branch)}) to {Markup.Escape(targetPath)}...[/]");
         var args = $"clone --branch \"{_options.Branch}\" \"{_options.RepositoryUrl}\" \"{targetPath}\"";
         var result = await _processRunner.RunAsync(gitPath, args, null, waitForExit: true);
@@ -135,9 +136,63 @@ public class StarterProjectService
             return false;
         }
 
+        if (!SmehState.HasStarterProject(targetPath))
+        {
+            AnsiConsole.MarkupLineInterpolated($"[red]Clone completed, but FactoryGame.uproject is missing from {Markup.Escape(targetPath)}.[/]");
+            return false;
+        }
+
         SmehState.SetLastClonePath(targetPath);
         AnsiConsole.MarkupLineInterpolated($"[green]Successfully cloned to {Markup.Escape(targetPath)}[/]");
         return true;
+    }
+
+    private async Task<bool> ReuseCheckoutAsync(string gitPath, string targetPath)
+    {
+        var checkout = await _processRunner.RunAsync(gitPath, "rev-parse --show-prefix --abbrev-ref HEAD", targetPath);
+        using var checkoutInfo = new StringReader(checkout.StdOut);
+        if (checkout.ExitCode != 0 || checkoutInfo.ReadLine() != ""
+            || !string.Equals(checkoutInfo.ReadLine(), _options.Branch, StringComparison.Ordinal))
+        {
+            AnsiConsole.MarkupLineInterpolated($"[yellow]{Markup.Escape(targetPath)} must be the root of a checkout on branch {Markup.Escape(_options.Branch)}. Select a matching checkout or choose another install location.[/]");
+            return false;
+        }
+
+        var origin = await _processRunner.RunAsync(gitPath, "config --local --get remote.origin.url", targetPath);
+        if (origin.ExitCode != 0 || NormalizeRepository(origin.StdOut) != NormalizeRepository(_options.RepositoryUrl))
+        {
+            AnsiConsole.MarkupLineInterpolated($"[yellow]{Markup.Escape(targetPath)} belongs to a different repository or has no origin. Choose another install location.[/]");
+            return false;
+        }
+
+        SmehState.SetLastClonePath(targetPath);
+        AnsiConsole.MarkupLineInterpolated($"[green]Using existing starter project at {Markup.Escape(targetPath)}.[/]");
+        return true;
+    }
+
+    private static string NormalizeRepository(string url)
+    {
+        url = url.Trim();
+        const string scpPrefix = "git@github.com:";
+        if (url.StartsWith(scpPrefix, StringComparison.OrdinalIgnoreCase))
+        {
+            url = "ssh://git@github.com/" + url[scpPrefix.Length..];
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            || !uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase)
+            || uri.Scheme is not ("https" or "http" or "ssh")
+            || !uri.IsDefaultPort || uri.Query.Length != 0 || uri.Fragment.Length != 0)
+        {
+            return url;
+        }
+
+        var path = uri.AbsolutePath.Trim('/');
+        if (path.EndsWith(".git", StringComparison.OrdinalIgnoreCase))
+        {
+            path = path[..^4];
+        }
+        return "https://github.com/" + path.ToLowerInvariant();
     }
 
     private static string? GetGitPath()

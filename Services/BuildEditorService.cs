@@ -27,53 +27,15 @@ public class BuildEditorService
             return false;
         }
 
-        var cssPath = _cssUnrealEngineOptions.EffectiveInstallPath;
-        var hasKnownStarterProjectPath =
-            !string.IsNullOrWhiteSpace(_wwiseCliOptions.StarterProjectPath) ||
-            !string.IsNullOrEmpty(SmehState.GetLastClonePath());
-        if (!hasKnownStarterProjectPath)
+        var cssPath = ProjectPathHelper.ResolveCssUnrealEnginePath(_cssUnrealEngineOptions);
+        if (cssPath == null)
         {
-            if (!SmehState.EnsureStepsCompleted(
-                    new[] { SmehState.StepVisualStudio, SmehState.StepClang, SmehState.StepCssUnrealEngine, SmehState.StepStarterProject },
-                    projectDir,
-                    cssPath))
-            {
-                return false;
-            }
+            return false;
         }
 
-        var uprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
-        if (!File.Exists(uprojectPath))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]FactoryGame.uproject not found at: {Markup.Escape(uprojectPath)}[/]");
-            if (!ProjectPathHelper.TryPromptProjectPath(out projectDir, out uprojectPath))
-            {
-                return false;
-            }
-
-            SmehState.SetLastClonePath(projectDir!);
-        }
-
-        var batchDir = Path.Combine(cssPath, "Engine", "Build", "BatchFiles");
-        var buildBat = Path.Combine(batchDir, "Build.bat");
-        if (!File.Exists(buildBat))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]Build.bat not found at: {Markup.Escape(buildBat)}[/]");
-            if (!ProjectPathHelper.TryPromptEnginePath(ref cssPath))
-            {
-                return false;
-            }
-
-            batchDir = Path.Combine(cssPath, "Engine", "Build", "BatchFiles");
-            buildBat = Path.Combine(batchDir, "Build.bat");
-            if (!File.Exists(buildBat))
-            {
-                AnsiConsole.MarkupLine("[red]Build.bat still not found at that path.[/]");
-                return false;
-            }
-        }
-
-        var fullUprojectPath = Path.GetFullPath(uprojectPath!);
+        var buildBat = SmehState.GetCssUnrealEngineBuildScriptPath(cssPath);
+        var batchDir = Path.GetDirectoryName(buildBat);
+        var fullUprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
         var args = $"FactoryEditor Win64 Development -Project=\"{fullUprojectPath}\" -WaitMutex -FromMsBuild";
         AnsiConsole.MarkupLine($"[{SmehTheme.FicsitOrange}]Building FactoryEditor (Development Editor, Win64)...[/]");
         AnsiConsole.MarkupLineInterpolated($"[dim]Project: {Markup.Escape(fullUprojectPath)}[/]");

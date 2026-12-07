@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.Win32;
 using Spectre.Console;
 
@@ -49,7 +50,7 @@ public static class SmehState
 
     public static void SetLastClonePath(string cloneDirectory)
     {
-        LastClonePath = cloneDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        LastClonePath = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cloneDirectory));
     }
 
     public static string? GetLastClonePath()
@@ -59,7 +60,7 @@ public static class SmehState
     }
 
     /// <summary>Returns true if the given step is detected as installed.</summary>
-    public static bool IsStepCompleted(int step, string? starterProjectPathForWwise = null, string? cssUnrealEnginePath = null)
+    public static bool IsStepCompleted(int step, string? starterProjectPath = null, string? cssUnrealEnginePath = null)
     {
         try
         {
@@ -67,9 +68,9 @@ public static class SmehState
             {
                 StepVisualStudio => IsVisualStudio2022Installed(),
                 StepClang => IsClangToolchainInstalled(),
-                StepCssUnrealEngine => IsCssUnrealEngineInstalled(cssUnrealEnginePath),
-                StepStarterProject => IsStarterProjectPresent(),
-                StepWwise => IsWwiseIntegrated(starterProjectPathForWwise ?? GetLastClonePath()),
+                StepCssUnrealEngine => FindCssUnrealEnginePath(cssUnrealEnginePath) != null,
+                StepStarterProject => HasStarterProject(starterProjectPath ?? GetLastClonePath()),
+                StepWwise => IsWwiseIntegrated(starterProjectPath ?? GetLastClonePath()),
                 _ => false
             };
         }
@@ -171,23 +172,20 @@ public static class SmehState
 
     private const string UnrealBuildsRegPath = @"Software\Epic Games\Unreal Engine\Builds";
 
-    private static bool IsCssUnrealEngineInstalled(string? configPath = null)
+    internal static string? FindCssUnrealEnginePath(string? configPath = null)
     {
-        if (HasValidEngineAtPath(configPath?.Trim()))
+        configPath = configPath?.Trim();
+        if (IsCssUnrealEngineAtPath(configPath))
         {
-            return true;
+            return Path.GetFullPath(configPath!);
         }
 
-        foreach (var path in GetUnrealEnginePathsFromRegistry())
+        foreach (var path in GetUnrealEnginePathsFromRegistry().Append(AppDefaults.CssUnrealEngineInstallPath))
         {
-            if (HasValidEngineAtPath(path))
+            if (IsCssUnrealEngineAtPath(path))
             {
-                return true;
+                return Path.GetFullPath(path);
             }
-        }
-        if (HasValidEngineAtPath(AppDefaults.CssUnrealEngineInstallPath))
-        {
-            return true;
         }
 
         var programFiles = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
@@ -202,25 +200,40 @@ public static class SmehState
 
             foreach (var dir in Directory.EnumerateDirectories(epicDir))
             {
-                if (HasValidEngineAtPath(dir))
+                if (IsCssUnrealEngineAtPath(dir))
                 {
-                    return true;
+                    return dir;
                 }
             }
         }
-        return false;
+        return null;
     }
 
-    private static bool HasValidEngineAtPath(string? dir)
+    internal static bool IsCssUnrealEngineAtPath(string? dir)
     {
-        if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir))
+        if (string.IsNullOrEmpty(dir) || !File.Exists(GetCssUnrealEngineBuildScriptPath(dir)))
         {
             return false;
         }
 
-        var buildBat = Path.Combine(dir, "Engine", "Build", "BatchFiles", "Build.bat");
-        return File.Exists(buildBat);
+        // The CSS installer records its branch in Build.version, even before registration.
+        try
+        {
+            var versionInfo = File.ReadAllText(Path.Combine(dir, "Engine", "Build", "Build.version"));
+            using var version = JsonDocument.Parse(versionInfo);
+            return version.RootElement.ValueKind == JsonValueKind.Object
+                && version.RootElement.TryGetProperty("BranchName", out var branch)
+                && branch.ValueKind == JsonValueKind.String
+                && branch.GetString()?.EndsWith("-CSS", StringComparison.OrdinalIgnoreCase) == true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+            return false;
+        }
     }
+
+    internal static string GetCssUnrealEngineBuildScriptPath(string installPath) =>
+        Path.Combine(installPath, "Engine", "Build", "BatchFiles", "Build.bat");
 
     private static IEnumerable<string> GetUnrealEnginePathsFromRegistry()
     {
@@ -238,40 +251,28 @@ public static class SmehState
             }
 
             var cssBuilds = new List<(Version Version, string Path)>();
-            foreach (var subKeyName in key.GetSubKeyNames())
+            foreach (var name in key.GetValueNames().Concat(key.GetSubKeyNames()).Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                if (!subKeyName.EndsWith("CSS", StringComparison.OrdinalIgnoreCase))
+                if (!name.EndsWith("CSS", StringComparison.OrdinalIgnoreCase)
+                    || !Version.TryParse(name[..^3].TrimEnd('-', ' '), out var version))
                 {
                     continue;
                 }
 
-                var versionPart = subKeyName[..^3].TrimEnd('-', ' ');
-                if (!Version.TryParse(versionPart, out var version))
+                var path = key.GetValue(name) as string;
+                if (string.IsNullOrWhiteSpace(path))
                 {
-                    continue;
+                    using var subKey = key.OpenSubKey(name);
+                    path = subKey?.GetValue(null) as string;
                 }
 
-                using var subKey = key.OpenSubKey(subKeyName);
-                if (subKey == null)
+                if (!string.IsNullOrWhiteSpace(path))
                 {
-                    continue;
+                    cssBuilds.Add((version, path.Trim()));
                 }
-
-                var path = subKey.GetValue(null) as string ?? subKey.GetValue("") as string;
-                if (string.IsNullOrWhiteSpace(path) || !Directory.Exists(path.Trim()))
-                {
-                    continue;
-                }
-
-                cssBuilds.Add((version, path.Trim()));
-            }
-            if (cssBuilds.Count == 0)
-            {
-                return [];
             }
 
-            cssBuilds.Sort((a, b) => b.Version.CompareTo(a.Version));
-            return new[] { cssBuilds[0].Path };
+            return cssBuilds.OrderByDescending(build => build.Version).Select(build => build.Path).ToArray();
         }
         catch
         {
@@ -279,16 +280,8 @@ public static class SmehState
         }
     }
 
-    private static bool IsStarterProjectPresent()
-    {
-        var path = GetLastClonePath();
-        if (string.IsNullOrEmpty(path) || !Directory.Exists(path))
-        {
-            return false;
-        }
-
-        return File.Exists(Path.Combine(path, AppDefaults.StarterProjectFileName));
-    }
+    internal static bool HasStarterProject(string? projectDir) =>
+        !string.IsNullOrWhiteSpace(projectDir) && File.Exists(Path.Combine(projectDir, AppDefaults.StarterProjectFileName));
 
     private static bool IsWwiseIntegrated(string? projectDir)
     {
@@ -302,11 +295,11 @@ public static class SmehState
     }
 
     /// <summary>Returns the first required step that is not detected as installed, or null if all are done.</summary>
-    public static int? GetFirstMissingStep(IReadOnlyList<int> requiredSteps, string? starterProjectPathForWwise = null, string? cssUnrealEnginePath = null)
+    public static int? GetFirstMissingStep(IReadOnlyList<int> requiredSteps, string? starterProjectPath = null, string? cssUnrealEnginePath = null)
     {
         foreach (var step in requiredSteps)
         {
-            if (!IsStepCompleted(step, starterProjectPathForWwise, cssUnrealEnginePath))
+            if (!IsStepCompleted(step, starterProjectPath, cssUnrealEnginePath))
             {
                 return step;
             }
@@ -326,9 +319,9 @@ public static class SmehState
     };
 
     /// <summary>Returns true if all required steps are detected as installed; otherwise prints a message and returns false.</summary>
-    public static bool EnsureStepsCompleted(IReadOnlyList<int> requiredSteps, string? starterProjectPathForWwise = null, string? cssUnrealEnginePath = null)
+    public static bool EnsureStepsCompleted(IReadOnlyList<int> requiredSteps, string? starterProjectPath = null, string? cssUnrealEnginePath = null)
     {
-        var missing = GetFirstMissingStep(requiredSteps, starterProjectPathForWwise, cssUnrealEnginePath);
+        var missing = GetFirstMissingStep(requiredSteps, starterProjectPath, cssUnrealEnginePath);
         if (missing == null)
         {
             return true;
