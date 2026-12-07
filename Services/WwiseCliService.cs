@@ -121,33 +121,6 @@ public class WwiseCliService
             workingDir = Path.GetDirectoryName(exePath);
         }
 
-        // Resolve starter project path
-        var projectDir = ProjectPathHelper.ResolveStarterProjectPath(_options);
-        if (string.IsNullOrEmpty(projectDir))
-        {
-            return false;
-        }
-
-        var cssPath = _cssUnrealEngineOptions.InstallPath?.Trim();
-        if (!SmehState.EnsureStepsCompleted(new[] { SmehState.StepVisualStudio, SmehState.StepClang, SmehState.StepCssUnrealEngine, SmehState.StepStarterProject }, projectDir, string.IsNullOrEmpty(cssPath) ? null : cssPath))
-        {
-            return false;
-        }
-
-        var uprojectPath = Path.Combine(projectDir, AppDefaults.StarterProjectFileName);
-        if (!File.Exists(uprojectPath))
-        {
-            AnsiConsole.MarkupLineInterpolated($"[red]FactoryGame.uproject not found at: {Markup.Escape(uprojectPath)}[/]");
-            if (!ProjectPathHelper.TryPromptProjectPath(out var promptedDir, out var promptedUproject))
-            {
-                return false;
-            }
-
-            projectDir = promptedDir!;
-            uprojectPath = promptedUproject!;
-            SmehState.SetLastClonePath(projectDir);
-        }
-
         // SML pins the Wwise version per branch in its CI workflow; prefer that over the built-in defaults
         var sdkVersion = _options.EffectiveSdkVersion;
         var integrationVersion = _options.EffectiveIntegrationVersion;
